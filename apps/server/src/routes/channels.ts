@@ -184,7 +184,8 @@ app.openapi(createChannelRoute, async (c) => {
   const now = new Date();
 
   const result = db.transaction((tx) => {
-    const serverVer = incrementServerVersion(tx);
+    // Каждая запись получает уникальную версию для корректной синхронизации
+    const channelVer = incrementServerVersion(tx);
 
     const [channel] = tx
       .insert(channels)
@@ -195,12 +196,13 @@ app.openapi(createChannelRoute, async (c) => {
         createdBy: user.id,
         createdAt: now,
         updatedAt: now,
-        lastWriteServerVersion: serverVer,
+        lastWriteServerVersion: channelVer,
       })
       .returning()
       .all();
 
-    // Add creator as admin member
+    // Add creator as admin member (с отдельной версией)
+    const memberVer = incrementServerVersion(tx);
     tx.insert(channelMembers)
       .values({
         id: nanoid(),
@@ -208,11 +210,11 @@ app.openapi(createChannelRoute, async (c) => {
         userId: user.id,
         role: "admin",
         joinedAt: now,
-        lastWriteServerVersion: serverVer,
+        lastWriteServerVersion: memberVer,
       })
       .run();
 
-    return { channel, serverVer };
+    return { channel, serverVer: memberVer };
   });
 
   return c.json(
@@ -364,46 +366,49 @@ app.openapi(deleteChannelRoute, async (c) => {
   const { id } = c.req.valid("param");
 
   const result = db.transaction((tx) => {
-    const serverVer = incrementServerVersion(tx);
     const now = new Date();
 
+    // Каждая группа записей получает уникальную версию
+    const channelVer = incrementServerVersion(tx);
     const [channel] = tx
       .update(channels)
       .set({
         deletedAt: now,
         updatedAt: now,
-        lastWriteServerVersion: serverVer,
+        lastWriteServerVersion: channelVer,
       })
       .where(and(eq(channels.id, id), isNull(channels.deletedAt)))
       .returning()
       .all();
 
     if (!channel) {
-      return { channel: null };
+      return { channel: null, serverVer: channelVer };
     }
 
     // Cascade: update all messages in this channel with new version
+    const messagesVer = incrementServerVersion(tx);
     tx.update(messages)
       .set({
         deletedAt: now,
         updatedAt: now,
-        lastWriteServerVersion: serverVer,
+        lastWriteServerVersion: messagesVer,
       })
       .where(and(eq(messages.channelId, id), isNull(messages.deletedAt)))
       .run();
 
     // Cascade: update all channel members in this channel with new version
+    const membersVer = incrementServerVersion(tx);
     tx.update(channelMembers)
       .set({
         deletedAt: now,
-        lastWriteServerVersion: serverVer,
+        lastWriteServerVersion: membersVer,
       })
       .where(
         and(eq(channelMembers.channelId, id), isNull(channelMembers.deletedAt))
       )
       .run();
 
-    return { channel, serverVer };
+    return { channel, serverVer: membersVer };
   });
 
   if (!result.channel) {

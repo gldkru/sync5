@@ -537,7 +537,7 @@ GET /api/channels/ch_1/messages?limit=20&offset=0
 
 **Query Parameters:**
 
-- `since` (required) - Last synced version
+- `since` (optional, default: `0`) - Last synced version
 - `channelId` (optional) - Filter by channel
 
 **Example:**
@@ -673,16 +673,23 @@ X-RateLimit-Reset: 1704110400
 
 ## Versioning
 
-**Current Version:** v1
+**Current Version:** v1 (без версионирования в URL)
 
-API версионирование через URL:
+Текущая реализация не использует версионирование в URL:
+
+```
+/api/channels
+/api/sync
+```
+
+**Планируемое версионирование (Future):**
 
 ```
 /api/v1/channels
 /api/v2/channels
 ```
 
-**Breaking Changes:**
+**Breaking Changes (при внедрении):**
 
 - Новая мажорная версия API
 - Поддержка старых версий в течение 6 месяцев

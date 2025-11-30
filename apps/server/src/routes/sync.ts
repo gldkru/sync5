@@ -1,7 +1,7 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { db, getCurrentServerVersion } from "../db";
 import { channels, channelMembers, messages, users } from "../db/schema";
-import { eq, and, gt, isNull, or, inArray, desc } from "drizzle-orm";
+import { eq, and, gt, gte, isNull, or, inArray, desc } from "drizzle-orm";
 import type { Session } from "../lib/auth";
 
 type Variables = {
@@ -101,8 +101,7 @@ app.openapi(syncRoute, async (c) => {
           gt(channels.lastWriteServerVersion, sinceVersion)
         )
       )
-      .orderBy(desc(channels.lastWriteServerVersion))
-      .limit(1000);
+      .orderBy(desc(channels.lastWriteServerVersion));
 
     for (const channel of changedChannels) {
       changes.push({
@@ -141,8 +140,7 @@ app.openapi(syncRoute, async (c) => {
           gt(channelMembers.lastWriteServerVersion, sinceVersion)
         )
       )
-      .orderBy(desc(channelMembers.lastWriteServerVersion))
-      .limit(1000);
+      .orderBy(desc(channelMembers.lastWriteServerVersion));
 
     for (const { member, user: memberUser } of changedMembers) {
       changes.push({
@@ -162,8 +160,10 @@ app.openapi(syncRoute, async (c) => {
     }
   }
 
-  // Fetch changed messages (only for ACTIVE memberships)
+  // Fetch changed messages (only for ACTIVE memberships, filtered by joinedAt)
   if (targetActiveChannelIds.length > 0) {
+    // JOIN с channelMembers для фильтрации по joinedAt
+    // Пользователь видит только сообщения, созданные после его вступления в канал
     const changedMessages = await db
       .select({
         message: messages,
@@ -174,14 +174,23 @@ app.openapi(syncRoute, async (c) => {
       })
       .from(messages)
       .innerJoin(users, eq(users.id, messages.userId))
+      .innerJoin(
+        channelMembers,
+        and(
+          eq(channelMembers.channelId, messages.channelId),
+          eq(channelMembers.userId, user.id),
+          isNull(channelMembers.deletedAt)
+        )
+      )
       .where(
         and(
           inArray(messages.channelId, targetActiveChannelIds),
-          gt(messages.lastWriteServerVersion, sinceVersion)
+          gt(messages.lastWriteServerVersion, sinceVersion),
+          // Фильтр: только сообщения созданные после вступления пользователя
+          gte(messages.createdAt, channelMembers.joinedAt)
         )
       )
-      .orderBy(desc(messages.lastWriteServerVersion))
-      .limit(1000);
+      .orderBy(desc(messages.lastWriteServerVersion));
 
     for (const { message, user: msgUser } of changedMessages) {
       changes.push({

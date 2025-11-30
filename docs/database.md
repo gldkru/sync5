@@ -13,12 +13,13 @@ SQLite база данных с поддержкой инкрементальн�
 ```mermaid
 erDiagram
     users ||--o{ sessions : has
+    users ||--o{ accounts : has
     users ||--o{ channels : creates
     users ||--o{ channel_members : belongs_to
     users ||--o{ messages : writes
     channels ||--o{ channel_members : has
     channels ||--o{ messages : contains
-    
+
     users {
         text id PK
         text email UK
@@ -30,7 +31,7 @@ erDiagram
         integer last_write_server_version
         timestamp deleted_at
     }
-    
+
     sessions {
         text id PK
         text user_id FK
@@ -41,7 +42,7 @@ erDiagram
         timestamp created_at
         timestamp updated_at
     }
-    
+
     channels {
         text id PK
         text name
@@ -52,7 +53,7 @@ erDiagram
         integer last_write_server_version
         timestamp deleted_at
     }
-    
+
     channel_members {
         text id PK
         text channel_id FK
@@ -62,7 +63,7 @@ erDiagram
         integer last_write_server_version
         timestamp deleted_at
     }
-    
+
     messages {
         text id PK
         text channel_id FK
@@ -73,10 +74,32 @@ erDiagram
         integer last_write_server_version
         timestamp deleted_at
     }
-    
+
     server_version {
         integer id PK
         integer version
+    }
+
+    accounts {
+        text id PK
+        text user_id FK
+        text account_id
+        text provider_id
+        text access_token
+        text refresh_token
+        text scope
+        text password
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    verifications {
+        text id PK
+        text identifier
+        text value
+        timestamp expires_at
+        timestamp created_at
+        timestamp updated_at
     }
 ```
 
@@ -89,6 +112,7 @@ erDiagram
 Глобальный счетчик версий для всех изменений.
 
 **Schema:**
+
 ```sql
 CREATE TABLE server_version (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -97,12 +121,14 @@ CREATE TABLE server_version (
 ```
 
 **Columns:**
+
 - `id`: Primary key (всегда 1)
 - `version`: Текущая версия (монотонно возрастающая)
 
 **Indexes:** None
 
 **Sample Data:**
+
 ```sql
 INSERT INTO server_version (id, version) VALUES (1, 0);
 ```
@@ -114,6 +140,7 @@ INSERT INTO server_version (id, version) VALUES (1, 0);
 Пользователи системы (управляется Better-Auth).
 
 **Schema:**
+
 ```typescript
 export const users = sqliteTable("users", {
   id: text("id").primaryKey(),
@@ -137,6 +164,7 @@ export const users = sqliteTable("users", {
 ```
 
 **Columns:**
+
 - `id`: UUID, primary key
 - `email`: Unique email address
 - `name`: Display name
@@ -148,10 +176,12 @@ export const users = sqliteTable("users", {
 - `deleted_at`: Soft delete timestamp
 
 **Indexes:**
+
 - PRIMARY KEY on `id`
 - UNIQUE on `email`
 
 **Recommended Indexes:**
+
 ```sql
 CREATE INDEX idx_users_last_write ON users(last_write_server_version);
 CREATE INDEX idx_users_deleted ON users(deleted_at) WHERE deleted_at IS NOT NULL;
@@ -164,6 +194,7 @@ CREATE INDEX idx_users_deleted ON users(deleted_at) WHERE deleted_at IS NOT NULL
 Пользовательские сессии (управляется Better-Auth).
 
 **Schema:**
+
 ```typescript
 export const sessions = sqliteTable("sessions", {
   id: text("id").primaryKey(),
@@ -184,6 +215,7 @@ export const sessions = sqliteTable("sessions", {
 ```
 
 **Columns:**
+
 - `id`: Session ID, primary key
 - `user_id`: Foreign key to users
 - `expires_at`: Session expiration timestamp
@@ -194,15 +226,103 @@ export const sessions = sqliteTable("sessions", {
 - `updated_at`: When session last used
 
 **Indexes:**
+
 - PRIMARY KEY on `id`
 - UNIQUE on `token`
 - FOREIGN KEY on `user_id` → `users.id` (CASCADE DELETE)
 
 **Recommended Indexes:**
+
 ```sql
 CREATE INDEX idx_sessions_user ON sessions(user_id);
 CREATE INDEX idx_sessions_expires ON sessions(expires_at);
 ```
+
+---
+
+### accounts
+
+Аккаунты OAuth (управляется Better-Auth).
+
+**Schema:**
+
+```typescript
+export const accounts = sqliteTable("accounts", {
+  id: text("id").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  accountId: text("account_id").notNull(),
+  providerId: text("provider_id").notNull(),
+  accessToken: text("access_token"),
+  refreshToken: text("refresh_token"),
+  accessTokenExpiresAt: integer("access_token_expires_at", {
+    mode: "timestamp",
+  }),
+  refreshTokenExpiresAt: integer("refresh_token_expires_at", {
+    mode: "timestamp",
+  }),
+  scope: text("scope"),
+  password: text("password"),
+  createdAt: integer("created_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+```
+
+**Columns:**
+
+- `id`: Account ID, primary key
+- `user_id`: Foreign key to users
+- `account_id`: External account identifier
+- `provider_id`: OAuth provider (e.g., "google", "github")
+- `access_token`: OAuth access token
+- `refresh_token`: OAuth refresh token
+- `scope`: OAuth scopes
+- `password`: For email/password auth (hashed)
+
+**Indexes:**
+
+- PRIMARY KEY on `id`
+- FOREIGN KEY on `user_id` → `users.id` (CASCADE DELETE)
+
+---
+
+### verifications
+
+Токены верификации (управляется Better-Auth).
+
+**Schema:**
+
+```typescript
+export const verifications = sqliteTable("verifications", {
+  id: text("id").primaryKey(),
+  identifier: text("identifier").notNull(),
+  value: text("value").notNull(),
+  expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+```
+
+**Columns:**
+
+- `id`: Verification ID, primary key
+- `identifier`: Email or other identifier
+- `value`: Verification token/code
+- `expires_at`: Expiration timestamp
+
+**Use Cases:**
+
+- Email verification
+- Password reset tokens
 
 ---
 
@@ -211,6 +331,7 @@ CREATE INDEX idx_sessions_expires ON sessions(expires_at);
 Каналы для групповых чатов.
 
 **Schema:**
+
 ```typescript
 export const channels = sqliteTable("channels", {
   id: text("id").primaryKey(),
@@ -233,6 +354,7 @@ export const channels = sqliteTable("channels", {
 ```
 
 **Columns:**
+
 - `id`: UUID, primary key
 - `name`: Channel name (1-100 chars)
 - `description`: Optional description (max 500 chars)
@@ -243,10 +365,12 @@ export const channels = sqliteTable("channels", {
 - `deleted_at`: Soft delete timestamp
 
 **Indexes:**
+
 - PRIMARY KEY on `id`
 - FOREIGN KEY on `created_by` → `users.id`
 
 **Recommended Indexes:**
+
 ```sql
 CREATE INDEX idx_channels_last_write ON channels(last_write_server_version);
 CREATE INDEX idx_channels_created_by ON channels(created_by);
@@ -260,6 +384,7 @@ CREATE INDEX idx_channels_deleted ON channels(deleted_at) WHERE deleted_at IS NO
 Участники каналов (many-to-many relationship).
 
 **Schema:**
+
 ```typescript
 export const channelMembers = sqliteTable("channel_members", {
   id: text("id").primaryKey(),
@@ -283,6 +408,7 @@ export const channelMembers = sqliteTable("channel_members", {
 ```
 
 **Columns:**
+
 - `id`: UUID, primary key
 - `channel_id`: Foreign key to channels
 - `user_id`: Foreign key to users
@@ -292,11 +418,13 @@ export const channelMembers = sqliteTable("channel_members", {
 - `deleted_at`: Soft delete (user left channel)
 
 **Indexes:**
+
 - PRIMARY KEY on `id`
 - FOREIGN KEY on `channel_id` → `channels.id` (CASCADE DELETE)
 - FOREIGN KEY on `user_id` → `users.id` (CASCADE DELETE)
 
 **Recommended Indexes:**
+
 ```sql
 CREATE INDEX idx_members_channel ON channel_members(channel_id);
 CREATE INDEX idx_members_user ON channel_members(user_id);
@@ -311,6 +439,7 @@ CREATE INDEX idx_members_channel_user ON channel_members(channel_id, user_id);
 Сообщения в каналах.
 
 **Schema:**
+
 ```typescript
 export const messages = sqliteTable("messages", {
   id: text("id").primaryKey(),
@@ -335,6 +464,7 @@ export const messages = sqliteTable("messages", {
 ```
 
 **Columns:**
+
 - `id`: UUID, primary key
 - `channel_id`: Foreign key to channels
 - `user_id`: Foreign key to users (author)
@@ -345,11 +475,13 @@ export const messages = sqliteTable("messages", {
 - `deleted_at`: Soft delete timestamp
 
 **Indexes:**
+
 - PRIMARY KEY on `id`
 - FOREIGN KEY on `channel_id` → `channels.id` (CASCADE DELETE)
 - FOREIGN KEY on `user_id` → `users.id`
 
 **Recommended Indexes:**
+
 ```sql
 CREATE INDEX idx_messages_channel ON messages(channel_id);
 CREATE INDEX idx_messages_user ON messages(user_id);
@@ -365,17 +497,20 @@ CREATE INDEX idx_messages_created ON messages(created_at);
 ### Using Drizzle Kit
 
 **Generate Migration:**
+
 ```bash
 cd apps/server
 pnpm db:generate
 ```
 
 **Apply Migration:**
+
 ```bash
 pnpm db:push
 ```
 
 **Configuration:**
+
 ```typescript
 // drizzle.config.ts
 export default {
@@ -395,6 +530,7 @@ export default {
 ### Foreign Keys
 
 **Enabled by default:**
+
 ```typescript
 const sqlite = new Database("./data/app.db");
 sqlite.pragma("foreign_keys = ON");
@@ -425,7 +561,7 @@ SELECT * FROM messages WHERE deleted_at IS NULL;
 ### Get User's Channels
 
 ```sql
-SELECT c.* 
+SELECT c.*
 FROM channels c
 INNER JOIN channel_members cm ON cm.channel_id = c.id
 WHERE cm.user_id = 'user_123'
@@ -461,6 +597,7 @@ LIMIT 1000;
 ### 1. Indexes
 
 **Critical indexes для sync:**
+
 ```sql
 CREATE INDEX idx_messages_last_write ON messages(last_write_server_version);
 CREATE INDEX idx_channels_last_write ON channels(last_write_server_version);
@@ -468,19 +605,21 @@ CREATE INDEX idx_members_last_write ON channel_members(last_write_server_version
 ```
 
 **Composite indexes:**
+
 ```sql
 -- Для фильтрации по каналу + версии
-CREATE INDEX idx_messages_channel_write 
+CREATE INDEX idx_messages_channel_write
   ON messages(channel_id, last_write_server_version);
 
 -- Для проверки membership
-CREATE INDEX idx_members_channel_user 
+CREATE INDEX idx_members_channel_user
   ON channel_members(channel_id, user_id);
 ```
 
 ### 2. ANALYZE
 
 Периодически обновлять статистику:
+
 ```sql
 ANALYZE;
 ```
@@ -488,6 +627,7 @@ ANALYZE;
 ### 3. VACUUM
 
 Периодически дефрагментировать:
+
 ```sql
 VACUUM;
 ```
@@ -495,6 +635,7 @@ VACUUM;
 ### 4. WAL Mode
 
 Write-Ahead Logging для лучшей производительности:
+
 ```typescript
 sqlite.pragma("journal_mode = WAL");
 ```
@@ -516,12 +657,12 @@ cp data/app.db "data/app.db.$(date +%Y%m%d_%H%M%S)"
 ### 2. SQLite Backup API
 
 ```typescript
-import Database from 'better-sqlite3';
+import Database from "better-sqlite3";
 
 function backupDatabase(source: string, destination: string) {
   const sourceDb = new Database(source);
   const destDb = new Database(destination);
-  
+
   sourceDb.backup(destination);
 }
 ```
@@ -529,6 +670,7 @@ function backupDatabase(source: string, destination: string) {
 ### 3. Incremental Backup
 
 Бэкап только изменений с последнего backup:
+
 ```sql
 -- Track last backup version
 CREATE TABLE backup_metadata (
@@ -537,7 +679,7 @@ CREATE TABLE backup_metadata (
 );
 
 -- Backup changes since last version
-SELECT * FROM messages 
+SELECT * FROM messages
 WHERE last_write_server_version > (
   SELECT last_backup_version FROM backup_metadata WHERE id = 1
 );
@@ -550,17 +692,17 @@ WHERE last_write_server_version > (
 ### Database Size
 
 ```sql
-SELECT page_count * page_size as size 
+SELECT page_count * page_size as size
 FROM pragma_page_count(), pragma_page_size();
 ```
 
 ### Table Sizes
 
 ```sql
-SELECT 
+SELECT
   name,
   (SELECT COUNT(*) FROM messages WHERE name = 'messages') as row_count
-FROM sqlite_master 
+FROM sqlite_master
 WHERE type = 'table';
 ```
 
@@ -579,11 +721,10 @@ SELECT * FROM messages WHERE last_write_server_version > 100;
 ### SQL Injection Prevention
 
 Drizzle ORM автоматически экранирует параметры:
+
 ```typescript
 // ✅ Safe - параметризованный запрос
-db.select()
-  .from(messages)
-  .where(eq(messages.id, userInput));
+db.select().from(messages).where(eq(messages.id, userInput));
 
 // ❌ Unsafe - raw SQL без параметров
 db.execute(sql`SELECT * FROM messages WHERE id = ${userInput}`);
@@ -592,10 +733,11 @@ db.execute(sql`SELECT * FROM messages WHERE id = ${userInput}`);
 ### Encryption (Future)
 
 SQLite поддерживает шифрование через SQLCipher:
-```typescript
-import Database from 'better-sqlite3';
 
-const db = new Database('encrypted.db');
+```typescript
+import Database from "better-sqlite3";
+
+const db = new Database("encrypted.db");
 db.pragma("key = 'your-secret-key'");
 ```
 
@@ -608,10 +750,12 @@ db.pragma("key = 'your-secret-key'");
 **Error:** `Error: database is locked`
 
 **Причины:**
+
 - Длинная транзакция
 - Concurrent writes в non-WAL mode
 
 **Решение:**
+
 ```typescript
 // Включить WAL mode
 sqlite.pragma("journal_mode = WAL");
@@ -625,6 +769,7 @@ sqlite.pragma("busy_timeout = 5000");
 **Симптомы:** Медленные запросы
 
 **Debug:**
+
 ```sql
 -- Check query plan
 EXPLAIN QUERY PLAN SELECT ...;

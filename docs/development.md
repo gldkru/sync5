@@ -423,7 +423,7 @@ test: add unit tests for sync engine
 1. Create feature branch
 2. Make changes
 3. Run linter: `pnpm lint`
-4. Run type-check: `pnpm type-check`
+4. Run type-check: `pnpm check-types`
 5. Test manually
 6. Create PR
 7. Code review
